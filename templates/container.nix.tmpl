@@ -80,14 +80,34 @@ virtualisation.oci-containers.containers."{{.Name}}" = {
     {{- end}}
   ];
   {{- end}}
+  {{- if .CompletionResultFile}}
+  autoRemoveOnStop = lib.mkForce false;
+  {{- end}}
 };
 systemd.services."{{.Runtime}}-{{.Name}}" = {
+  {{- if .CompletionResultFile}}
+  preStart = lib.mkBefore ''
+    rm -f {{shellQuote .CompletionResultFile}}
+  '';
+  postStop = lib.mkBefore ''
+    result=$({{.Runtime}} inspect --format '{{"{{.State.ExitCode}}"}}' {{shellQuote .Name}} 2>/dev/null) || result=unknown
+    case "$result" in ""|*[!0-9]*) result=unknown ;; esac
+    temporary={{shellQuote (printf "%s.tmp" .CompletionResultFile)}}
+    printf '%s\n' "$result" > "$temporary"
+    mv -f "$temporary" {{shellQuote .CompletionResultFile}}
+  '';
+  {{- end}}
   {{- if .SystemdConfig.Service}}
   serviceConfig = {
     {{- range $k, $v := .SystemdConfig.Service.Options}}
     {{$k}} = lib.mkOverride 90 {{toNixValue $v}};
     {{- end}}
   };
+  {{- end}}
+  {{- if .PreStart}}
+  preStart = lib.mkAfter ''
+{{indent 4 (trimSuffix "\n" (escapeIndentedNixString .PreStart))}}
+  '';
   {{- end}}
   {{- if .SystemdConfig.StartLimitBurst}}
   startLimitBurst = {{derefInt .SystemdConfig.StartLimitBurst}};
@@ -115,6 +135,13 @@ systemd.services."{{.Runtime}}-{{.Name}}" = {
   {{- if .SystemdConfig.Unit.Requires}}
   requires = [
     {{- range .SystemdConfig.Unit.Requires}}
+    "{{.}}"
+    {{- end}}
+  ];
+  {{- end}}
+  {{- if .SystemdConfig.Unit.Wants}}
+  wants = [
+    {{- range .SystemdConfig.Unit.Wants}}
     "{{.}}"
     {{- end}}
   ];

@@ -73,6 +73,9 @@
       requires = [
         "podman-volume-myproject_books.service"
       ];
+      partOf = [
+        "podman-myproject-sabnzbd.service"
+      ];
     };
     virtualisation.oci-containers.containers."myproject-sabnzbd" = {
       image = "lscr.io/linuxserver/sabnzbd";
@@ -109,6 +112,7 @@
     systemd.services."podman-myproject-sabnzbd" = {
       serviceConfig = {
         Restart = lib.mkOverride 90 "always";
+        RestartMode = lib.mkOverride 90 "direct";
         RuntimeMaxSec = lib.mkOverride 90 10;
       };
       unitConfig = {

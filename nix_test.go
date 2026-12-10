@@ -404,6 +404,83 @@ func TestAutoStart(t *testing.T) {
 	runSubtestsWithGenerator(t, g)
 }
 
+func TestDependsOnLongSyntax(t *testing.T) {
+	composePath, _ := getPaths(t, false)
+	g := &Generator{
+		Inputs:  []string{composePath},
+		Project: NewProject("test"),
+	}
+	runSubtestsWithGenerator(t, g)
+}
+
+func TestDependsOnCompletedIsEdgeSpecific(t *testing.T) {
+	composePath := path.Join("testdata", "TestDependsOnLongSyntax.compose.yml")
+	g := &Generator{
+		Inputs:   []string{composePath},
+		Project:  NewProject("test"),
+		Runtime:  ContainerRuntimeDocker,
+		RootPath: ".",
+	}
+	config, err := g.Run(context.Background())
+	if err != nil {
+		t.Fatal(err)
+	}
+	containers := make(map[string]*NixContainer, len(config.Containers))
+	for _, container := range config.Containers {
+		containers[container.Name] = container
+	}
+	job := containers["test-migrate"]
+	if job == nil || job.CompletionResultFile == "" {
+		t.Fatal("completion dependency has no result capture")
+	}
+	if got, want := job.CompletionResultFile, "/run/compose2nix/docker/test-migrate.result"; got != want {
+		t.Fatalf("completion result file = %q, want %q", got, want)
+	}
+	if _, ok := job.SystemdConfig.Service.Options["Type"]; ok {
+		t.Fatal("completion dependency unexpectedly changes its systemd service type")
+	}
+	startedConsumer := containers["test-started-consumer"]
+	if startedConsumer == nil {
+		t.Fatal("service_started consumer was not generated")
+	}
+	if startedConsumer.PreStart != "" {
+		t.Fatal("service_started edge unexpectedly waits for job completion")
+	}
+	if containers["test-app"].PreStart == "" {
+		t.Fatal("service_completed_successfully edge has no completion gate")
+	}
+	if got := containers["test-db"].SystemdConfig.Service.Options["RestartMode"]; got != "direct" {
+		t.Fatalf("restart dependency provider RestartMode = %v, want direct", got)
+	}
+}
+
+func TestDependsOnCompletedWithAlwaysRestart(t *testing.T) {
+	composePath := path.Join(t.TempDir(), "compose.yml")
+	compose := `
+services:
+  app:
+    image: nginx:latest
+    depends_on:
+      migrate:
+        condition: service_completed_successfully
+  migrate:
+    image: busybox:latest
+    restart: always
+`
+	if err := os.WriteFile(composePath, []byte(compose), 0644); err != nil {
+		t.Fatal(err)
+	}
+	g := &Generator{
+		Inputs:   []string{composePath},
+		Project:  NewProject("test"),
+		Runtime:  ContainerRuntimeDocker,
+		RootPath: ".",
+	}
+	if _, err := g.Run(context.Background()); err == nil || !strings.Contains(err.Error(), "always restart policy") {
+		t.Fatalf("expected always restart policy error, got: %v", err)
+	}
+}
+
 func TestPullPolicy(t *testing.T) {
 	composePath, _ := getPaths(t, false)
 	g := &Generator{

@@ -1,0 +1,33 @@
+name: test
+services:
+  app:
+    image: nginx:latest
+    depends_on:
+      db:
+        condition: service_healthy
+        restart: true
+      migrate:
+        condition: service_completed_successfully
+      cache:
+        condition: service_started
+        required: false
+      metrics:
+        condition: service_healthy
+        required: false
+  started-consumer:
+    image: nginx:latest
+    depends_on:
+      migrate:
+        condition: service_started
+  db:
+    image: postgres:latest
+    restart: on-failure
+    healthcheck:
+      test: ["CMD", "pg_isready"]
+  migrate:
+    image: busybox:latest
+    command: ["true"]
+  cache:
+    image: redis:latest
+  metrics:
+    image: prom/prometheus:latest

@@ -5,6 +5,7 @@ import (
 	"context"
 	"fmt"
 	"log"
+	"maps"
 	"os"
 	"path"
 	"regexp"
@@ -136,8 +137,10 @@ type Generator struct {
 	SopsConfig              *SopsConfig
 	WarningsAsErrors        bool
 
-	serviceToContainerName map[string]string
-	rootPath               string
+	serviceToContainerName                        map[string]string
+	dependedOnContainersRequiringCompletionResult map[string]bool
+	dependedOnContainersRequiringRestartDirect    map[string]bool
+	rootPath                                      string
 }
 
 // dockerSocketPaths are the canonical bind mount source paths for the Docker
@@ -578,18 +581,44 @@ func (g *Generator) buildNixContainer(service types.ServiceConfig, networkMap ma
 	}
 
 	// Figure out explicit dependencies for this container.
-	//
-	// TODO(aksiksi): Support the long syntax.
-	// https://docs.docker.com/compose/compose-file/05-services/#long-syntax-1
-	for _, s := range service.GetDependencies() {
+	// https://docs.docker.com/reference/compose-file/services/#depends_on
+	var dependencyGates []string
+	for _, s := range slices.Sorted(maps.Keys(service.DependsOn)) {
+		dep := service.DependsOn[s]
 		targetContainerName, ok := g.serviceToContainerName[s]
 		if !ok {
+			if !dep.Required {
+				log.Printf("Service %q has optional dependency on non-existent service %q; skipping", service.Name, s)
+				continue
+			}
 			return nil, fmt.Errorf("service %q depends on non-existent service %q", service.Name, s)
 		}
-		if !slices.Contains(c.DependsOn, targetContainerName) {
-			c.DependsOn = append(c.DependsOn, targetContainerName)
+		targetUnit := g.containerNameToService(targetContainerName)
+
+		if dep.Required {
+			if !slices.Contains(c.DependsOn, targetContainerName) {
+				c.DependsOn = append(c.DependsOn, targetContainerName)
+			}
+		} else {
+			c.SystemdConfig.Unit.After = append(c.SystemdConfig.Unit.After, targetUnit)
+			c.SystemdConfig.Unit.Wants = append(c.SystemdConfig.Unit.Wants, targetUnit)
+		}
+
+		if dep.Restart {
+			c.SystemdConfig.Unit.PartOf = append(c.SystemdConfig.Unit.PartOf, targetUnit)
+		}
+
+		switch dep.Condition {
+		case "", types.ServiceConditionStarted:
+		case types.ServiceConditionHealthy:
+			dependencyGates = append(dependencyGates, healthGateScript(g.Runtime, targetContainerName, dep.Required))
+		case types.ServiceConditionCompletedSuccessfully:
+			dependencyGates = append(dependencyGates, completionGateScript(completionResultFile(g.Runtime, targetContainerName), targetUnit, dep.Required))
+		default:
+			return nil, fmt.Errorf("service %q has unsupported depends_on condition %q for service %q", service.Name, dep.Condition, s)
 		}
 	}
+	c.PreStart = strings.Join(dependencyGates, "")
 
 	// If the container is connected to a network, it's counted as being in a bridge network.
 	// We need to know this to be able to determine if we can configure a network alias.
@@ -989,6 +1018,25 @@ func (g *Generator) buildNixContainer(service types.ServiceConfig, networkMap ma
 	if err := c.SystemdConfig.ParseSystemdLabels(&service); err != nil {
 		return nil, err
 	}
+	if g.dependedOnContainersRequiringRestartDirect[c.Name] && c.SystemdConfig.Service.Options["Restart"] != "no" {
+		if _, overridden := c.SystemdConfig.Service.Options["RestartMode"]; !overridden {
+			// Keep automatic restarts from propagating through PartOf; explicit
+			// restart jobs still propagate to dependents.
+			c.SystemdConfig.Service.Set("RestartMode", "direct")
+		}
+	}
+	if g.dependedOnContainersRequiringCompletionResult[c.Name] {
+		// Neither policy leaves an exit code that dependents can rely on.
+		if c.SystemdConfig.Service.Options["Restart"] == "always" {
+			return nil, fmt.Errorf("container %q is a service_completed_successfully dependency and cannot use an always restart policy", c.Name)
+		}
+		for _, option := range c.ExtraOptions {
+			if strings.SplitN(option, "=", 2)[0] == "--rm" {
+				return nil, fmt.Errorf("container %q is a service_completed_successfully dependency and cannot use --rm", c.Name)
+			}
+		}
+		c.CompletionResultFile = completionResultFile(c.Runtime, c.Name)
+	}
 
 	return c, nil
 }
@@ -1055,6 +1103,8 @@ func (g *Generator) parseServiceBuild(service types.ServiceConfig, c *NixContain
 }
 
 func (g *Generator) buildNixContainers(composeProject *types.Project, networkMap map[string]*NixNetwork, volumeMap map[string]*NixVolume) (containers []*NixContainer, builds []*NixBuild, _ error) {
+	g.indexDependedOnContainers(composeProject)
+
 	for _, s := range composeProject.Services {
 		if g.ServiceInclude != nil && !g.ServiceInclude.MatchString(s.Name) {
 			log.Printf("Skipping service %q due to include regex %q", s.Name, g.ServiceInclude.String())
@@ -1083,6 +1133,93 @@ func (g *Generator) buildNixContainers(composeProject *types.Project, networkMap
 		return cmp.Compare(c1.ContainerName, c2.ContainerName)
 	})
 	return containers, builds, nil
+}
+
+// indexDependedOnContainers records which containers are dependencies that
+// need extra unit configuration because of how included services depend on
+// them. See dependedOnContainersRequiringCompletionResult and
+// dependedOnContainersRequiringRestartDirect.
+func (g *Generator) indexDependedOnContainers(composeProject *types.Project) {
+	g.dependedOnContainersRequiringCompletionResult = map[string]bool{}
+	g.dependedOnContainersRequiringRestartDirect = map[string]bool{}
+	for _, service := range composeProject.Services {
+		if g.ServiceInclude != nil && !g.ServiceInclude.MatchString(service.Name) {
+			continue
+		}
+		for dependency, config := range service.DependsOn {
+			containerName, ok := g.serviceToContainerName[dependency]
+			if !ok {
+				continue
+			}
+			if config.Condition == types.ServiceConditionCompletedSuccessfully {
+				g.dependedOnContainersRequiringCompletionResult[containerName] = true
+			}
+			if config.Restart {
+				g.dependedOnContainersRequiringRestartDirect[containerName] = true
+			}
+		}
+	}
+}
+
+// healthGateScript returns a shell snippet that waits for the container's
+// healthcheck. Required dependencies fail if inspection or the healthcheck
+// fails; optional dependencies warn and continue instead.
+func healthGateScript(runtime ContainerRuntime, containerName string, required bool) string {
+	onFailure := "exit 1"
+	if !required {
+		onFailure = "echo 'Optional dependency is unavailable; continuing' >&2; break"
+	}
+	return fmt.Sprintf(`echo 'Waiting for %[2]s to become healthy'
+while true; do
+  if status=$(%[1]s inspect --format '{{.State.Status}} {{if .State.Health}}{{.State.Health.Status}}{{else}}no-healthcheck{{end}}' %[3]s 2>/dev/null); then
+    set -- $status
+    case "$1:$2" in
+      running:healthy) break ;;
+      running:starting) ;;
+      running:no-healthcheck) echo 'Dependency %[2]s has no healthcheck' >&2; %[4]s ;;
+      running:*) echo "Dependency %[2]s is not healthy (status: $2)" >&2; %[4]s ;;
+      *) echo "Dependency %[2]s is not running (state: $1)" >&2; %[4]s ;;
+    esac
+  else
+    echo 'Unable to inspect dependency %[2]s' >&2
+    %[4]s
+  fi
+  sleep 1
+done
+`, runtime, containerName, shellQuote(containerName), onFailure)
+}
+
+func completionResultFile(runtime ContainerRuntime, containerName string) string {
+	return fmt.Sprintf("/run/compose2nix/%s/%s.result", runtime, containerName)
+}
+
+func completionGateScript(resultFile, unit string, required bool) string {
+	onFailure := "exit 1"
+	if !required {
+		onFailure = "echo 'Optional dependency did not complete successfully; continuing' >&2; break"
+	}
+	return fmt.Sprintf(`echo 'Waiting for dependency to complete successfully'
+while true; do
+  active_state=$(systemctl show --property=ActiveState --value %s 2>/dev/null || true)
+  if [ -f %s ]; then
+    result=$(cat %s)
+    case "$result:$active_state" in
+      0:inactive) break ;;
+      0:active|0:activating|0:deactivating|0:reloading) ;;
+      *:active|*:activating|*:deactivating|*:reloading) ;;
+      *) echo "Dependency did not complete successfully (exit code: $result, state: $active_state)" >&2; %s ;;
+    esac
+  elif [ -z "$active_state" ] || [ "$active_state" = inactive ] || [ "$active_state" = failed ]; then
+    echo 'Dependency stopped without a completion result' >&2
+    %s
+  fi
+  sleep 1
+done
+`, shellQuote(unit), shellQuote(resultFile), shellQuote(resultFile), onFailure, onFailure)
+}
+
+func shellQuote(value string) string {
+	return "'" + strings.ReplaceAll(value, "'", "'\"'\"'") + "'"
 }
 
 func (g *Generator) containerNameToService(name string) string {

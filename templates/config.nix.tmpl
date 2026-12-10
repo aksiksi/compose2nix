@@ -25,6 +25,14 @@ virtualisation.oci-containers.backend = "{{.Runtime}}";
 {{- end}}
 {{- end}}
 
+{{- if .HasCompletionResultFiles}}
+# Keep completion markers in a root-owned directory outside OCI runtime dirs.
+systemd.tmpfiles.rules = [
+  "d /run/compose2nix 0755 root root -"
+  "d /run/compose2nix/{{.Runtime}} 0755 root root -"
+];
+{{- end}}
+
 
 {{- if .Containers}}
 

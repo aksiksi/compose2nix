@@ -431,6 +431,14 @@ This will allow you to connect from the host, while also preventing internet acc
 
 This is where the check is done in Netavark: [link](https://github.com/containers/netavark/blob/cebebc70daec7010c4005798a7958b3b6be7151d/src/network/bridge.rs#L756)
 
+#### `depends_on.restart` with systemd before version 254
+
+Long-form `depends_on` with `restart: true` uses systemd's `PartOf` and sets
+`RestartMode=direct` on the dependency so automatic recovery does not restart
+dependents. `RestartMode=direct` was added in systemd 254. Older systemd
+versions ignore the unknown setting, so automatic restarts still propagate to
+dependents. This is a behavior difference, not a hard systemd minimum.
+
 ### Supported Compose Features
 
 If a feature is missing, please feel free to [create an issue](https://github.com/aksiksi/compose2nix/issues/new). In theory, any Compose feature can be supported because `compose2nix` uses the same library as the Docker CLI under the hood.
@@ -451,7 +459,7 @@ If a feature is missing, please feel free to [create an issue](https://github.co
 | [`dns`](https://docs.docker.com/compose/compose-file/05-services/#dns) | ✅ | |
 | [`cap_add/cap_drop`](https://docs.docker.com/compose/compose-file/05-services/#cap_add) | ✅ | |
 | [`logging`](https://docs.docker.com/compose/compose-file/05-services/#logging) | ✅ | |
-| [`depends_on`](https://docs.docker.com/compose/compose-file/05-services/#depends_on) | ⚠️  | Only short syntax is supported. |
+| [`depends_on`](https://docs.docker.com/compose/compose-file/05-services/#depends_on) | ✅ | |
 | [`restart`](https://docs.docker.com/compose/compose-file/05-services/#restart) | ✅ | |
 | [`stop_grace_period`](https://docs.docker.com/reference/compose-file/services/#stop_grace_period) | ✅ | Maps to the systemd `TimeoutStopSec`. |
 | [`stop_signal`](https://docs.docker.com/reference/compose-file/services/#stop_signal) | ✅ | |

@@ -101,6 +101,9 @@
     requires = [
       "docker-network-test_default.service"
     ];
+    partOf = [
+      "docker-test-test-ipc-shareable.service"
+    ];
   };
   virtualisation.oci-containers.containers."test-test-ipc-shareable" = {
     image = "alpine:latest";

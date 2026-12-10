@@ -80,6 +80,7 @@
     ];
     partOf = [
       "podman-compose-myproject-root.target"
+      "podman-myproject-sabnzbd.service"
     ];
     wantedBy = [
       "podman-compose-myproject-root.target"
@@ -119,6 +120,7 @@
   systemd.services."podman-myproject-sabnzbd" = {
     serviceConfig = {
       Restart = lib.mkOverride 90 "always";
+      RestartMode = lib.mkOverride 90 "direct";
       RuntimeMaxSec = lib.mkOverride 90 10;
     };
     unitConfig = {
