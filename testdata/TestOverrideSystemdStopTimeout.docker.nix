@@ -62,6 +62,9 @@
     requires = [
       "docker-volume-myproject_books.service"
     ];
+    partOf = [
+      "docker-myproject-sabnzbd.service"
+    ];
   };
   virtualisation.oci-containers.containers."myproject-sabnzbd" = {
     image = "lscr.io/linuxserver/sabnzbd";
@@ -99,6 +102,7 @@
     serviceConfig = {
       Restart = lib.mkOverride 90 "always";
       RestartMaxDelaySec = lib.mkOverride 90 "1m";
+      RestartMode = lib.mkOverride 90 "direct";
       RestartSec = lib.mkOverride 90 "100ms";
       RestartSteps = lib.mkOverride 90 9;
       RuntimeMaxSec = lib.mkOverride 90 10;

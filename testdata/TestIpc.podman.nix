@@ -110,6 +110,9 @@
     requires = [
       "podman-network-test_default.service"
     ];
+    partOf = [
+      "podman-test-test-ipc-shareable.service"
+    ];
   };
   virtualisation.oci-containers.containers."test-test-ipc-shareable" = {
     image = "alpine:latest";

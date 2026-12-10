@@ -102,4 +102,5 @@ var funcMap template.FuncMap = template.FuncMap{
 	"escapeNixString":         escapeNixString,
 	"escapeIndentedNixString": escapeIndentedNixString,
 	"escapeSystemdValue":      escapeSystemdValue,
+	"shellQuote":              shellQuote,
 }

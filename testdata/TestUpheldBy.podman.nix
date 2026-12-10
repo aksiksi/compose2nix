@@ -68,6 +68,9 @@
     requires = [
       "podman-volume-myproject_books.service"
     ];
+    partOf = [
+      "podman-myproject-sabnzbd.service"
+    ];
     upheldBy = [
       "podman-myproject-sabnzbd.service"
       "podman-volume-myproject_books.service"
@@ -108,6 +111,7 @@
   systemd.services."podman-myproject-sabnzbd" = {
     serviceConfig = {
       Restart = lib.mkOverride 90 "always";
+      RestartMode = lib.mkOverride 90 "direct";
       RuntimeMaxSec = lib.mkOverride 90 10;
     };
     unitConfig = {

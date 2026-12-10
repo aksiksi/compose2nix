@@ -19,6 +19,15 @@ let
     virtualisation.oci-containers.containers."service-b".imageFile = nginxImage;
     virtualisation.oci-containers.containers."myproject-no-restart".imageFile = nginxImage;
     virtualisation.oci-containers.containers."myproject-entrypoint".imageFile = nginxImage;
+    virtualisation.oci-containers.containers."myproject-dependency-delayed-health".imageFile = nginxImage;
+    virtualisation.oci-containers.containers."myproject-dependent-started-consumer".imageFile = nginxImage;
+    virtualisation.oci-containers.containers."myproject-dependent-healthy-consumer".imageFile = nginxImage;
+    virtualisation.oci-containers.containers."myproject-dependent-missing-health-optional".imageFile = nginxImage;
+    virtualisation.oci-containers.containers."myproject-dependency-success-job".imageFile = nginxImage;
+    virtualisation.oci-containers.containers."myproject-dependent-success-consumer".imageFile = nginxImage;
+    virtualisation.oci-containers.containers."myproject-dependency-failure-job".imageFile = nginxImage;
+    virtualisation.oci-containers.containers."myproject-dependent-failure-consumer".imageFile = nginxImage;
+    virtualisation.oci-containers.containers."myproject-dependent-optional-failure-consumer".imageFile = nginxImage;
     environment.systemPackages = [ pkgs.jq ];
     system.stateVersion = "23.05";
   };
@@ -104,6 +113,22 @@ in
       # Wait for root Compose service to come up.
       m.wait_for_unit(f"{runtime}-compose-myproject-root.target")
 
+      # A service_started consumer starts while its dependency is still warming
+      # up; only the service_healthy consumer waits for the healthcheck.
+      m.systemctl(
+        f"stop {runtime}-myproject-dependency-delayed-health.service {runtime}-myproject-dependent-started-consumer.service {runtime}-myproject-dependent-healthy-consumer.service"
+      )
+      m.systemctl(f"start {runtime}-myproject-dependency-delayed-health.service")
+      m.wait_until_succeeds(
+        f"{runtime} inspect myproject-dependency-delayed-health --format '{{{{.State.Health.Status}}}}' | grep starting",
+        timeout=30,
+      )
+      m.systemctl(f"start {runtime}-myproject-dependent-started-consumer.service")
+      m.wait_for_unit(f"{runtime}-myproject-dependent-started-consumer.service")
+      m.succeed(f"{runtime} inspect myproject-dependency-delayed-health --format '{{{{.State.Health.Status}}}}' | grep starting")
+      m.wait_for_unit(f"{runtime}-myproject-dependent-healthy-consumer.service", timeout=60)
+      m.wait_until_succeeds(f"{runtime} inspect myproject-dependency-delayed-health --format '{{{{.State.Health.Status}}}}' | grep healthy", timeout=60)
+
       # Wait for container services.
       m.wait_for_unit(f"{runtime}-myproject-service-a.service")
       m.wait_for_unit(f"{runtime}-service-b.service")
@@ -111,6 +136,47 @@ in
 
       # Wait until the health check succeeds.
       m.wait_until_succeeds(f"{runtime} inspect service-b | jq .[0].State.Health.Status | grep healthy", timeout=30)
+
+      # Completion is specific to its edge and uses the actual container exit
+      # code even though NixOS removes the container after stopping the unit.
+      m.systemctl(f"start {runtime}-myproject-dependent-success-consumer.service")
+      m.wait_for_unit(f"{runtime}-myproject-dependent-success-consumer.service", timeout=60)
+      result_dir = f"/run/compose2nix/{runtime}"
+      result_file = f"{result_dir}/myproject-dependency-success-job.result"
+      m.succeed(f"test -f {result_file}")
+      m.succeed(f"test \"$(stat -c '%U:%G:%a' {result_dir})\" = 'root:root:755'")
+      m.succeed(f"systemctl start {runtime}-myproject-dependent-optional-failure-consumer.service")
+      m.wait_for_unit(f"{runtime}-myproject-dependent-optional-failure-consumer.service", timeout=60)
+      m.succeed(f"systemctl is-failed --quiet {runtime}-myproject-dependency-failure-job.service")
+      m.fail(f"systemctl start {runtime}-myproject-dependent-failure-consumer.service")
+      m.succeed(f"systemctl is-failed --quiet {runtime}-myproject-dependent-failure-consumer.service")
+      m.systemctl(f"start {runtime}-myproject-dependent-missing-health-optional.service")
+      m.wait_for_unit(f"{runtime}-myproject-dependent-missing-health-optional.service")
+
+      # Explicit restarts propagate over restart: true.
+      before = m.succeed(f"systemctl show -p InvocationID --value {runtime}-myproject-dependent-healthy-consumer.service").strip()
+      m.systemctl(f"restart {runtime}-myproject-dependency-delayed-health.service")
+      m.wait_until_succeeds(
+        f"test \"$(systemctl show -p InvocationID --value {runtime}-myproject-dependent-healthy-consumer.service)\" != \"{before}\"",
+        timeout=60,
+      )
+      m.wait_for_unit(f"{runtime}-myproject-dependent-healthy-consumer.service", timeout=60)
+
+      # Runtime recovery of the dependency must not propagate as an explicit
+      # restart to the dependent.
+      dependent_id = m.succeed(f"systemctl show -p InvocationID --value {runtime}-myproject-dependent-healthy-consumer.service").strip()
+      m.succeed(f"{runtime} kill --signal=KILL myproject-dependency-delayed-health")
+      m.wait_until_succeeds(
+        f"test \"$(systemctl show -p NRestarts --value {runtime}-myproject-dependency-delayed-health.service)\" -gt 0",
+        timeout=60,
+      )
+      m.succeed(
+        f"test \"$(systemctl show -p InvocationID --value {runtime}-myproject-dependent-healthy-consumer.service)\" = \"{dependent_id}\""
+      )
+      m.wait_until_succeeds(
+        f"{runtime} inspect myproject-dependency-delayed-health --format '{{{{.State.Health.Status}}}}' | grep healthy",
+        timeout=60,
+      )
 
       # Runtime env files must be loaded by each container, not just service-a.
       for container in ["myproject-service-a", "service-b", "myproject-no-restart"]:

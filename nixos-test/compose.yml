@@ -49,6 +49,85 @@ services:
     restart: on-failure:3
   no-restart:
     image: docker.io/library/nginx:stable-alpine-slim
+  dependency-delayed-health:
+    image: docker.io/library/nginx:stable-alpine-slim
+    network_mode: none
+    labels:
+      - "compose2nix.settings.autoStart=false"
+    entrypoint: ["/bin/sh", "-c"]
+    command: ["sleep 15; touch /tmp/ready; exec nginx -g 'daemon off;'"]
+    restart: on-failure
+    healthcheck:
+      test: ["CMD-SHELL", "test -f /tmp/ready"]
+      interval: 1s
+      timeout: 1s
+      retries: 30
+  dependent-started-consumer:
+    image: docker.io/library/nginx:stable-alpine-slim
+    network_mode: none
+    labels:
+      - "compose2nix.settings.autoStart=false"
+    depends_on:
+      dependency-delayed-health:
+        condition: service_started
+  dependent-healthy-consumer:
+    image: docker.io/library/nginx:stable-alpine-slim
+    network_mode: none
+    labels:
+      - "compose2nix.settings.autoStart=false"
+    depends_on:
+      dependency-delayed-health:
+        condition: service_healthy
+        restart: true
+  dependent-missing-health-optional:
+    image: docker.io/library/nginx:stable-alpine-slim
+    labels:
+      - "compose2nix.settings.autoStart=false"
+    depends_on:
+      no-restart:
+        condition: service_healthy
+        required: false
+  dependency-success-job:
+    image: docker.io/library/nginx:stable-alpine-slim
+    network_mode: none
+    labels:
+      - "compose2nix.settings.autoStart=false"
+    entrypoint: ["/bin/sh", "-c"]
+    command: ["sleep 2; exit 0"]
+    restart: "no"
+  dependent-success-consumer:
+    image: docker.io/library/nginx:stable-alpine-slim
+    network_mode: none
+    labels:
+      - "compose2nix.settings.autoStart=false"
+    depends_on:
+      dependency-success-job:
+        condition: service_completed_successfully
+  dependency-failure-job:
+    image: docker.io/library/nginx:stable-alpine-slim
+    network_mode: none
+    entrypoint: ["/bin/sh", "-c"]
+    command: ["exit 42"]
+    restart: "no"
+    labels:
+      - "compose2nix.settings.autoStart=false"
+  dependent-failure-consumer:
+    image: docker.io/library/nginx:stable-alpine-slim
+    network_mode: none
+    depends_on:
+      dependency-failure-job:
+        condition: service_completed_successfully
+    labels:
+      - "compose2nix.settings.autoStart=false"
+  dependent-optional-failure-consumer:
+    image: docker.io/library/nginx:stable-alpine-slim
+    network_mode: none
+    depends_on:
+      dependency-failure-job:
+        condition: service_completed_successfully
+        required: false
+    labels:
+      - "compose2nix.settings.autoStart=false"
   entrypoint:
     image: docker.io/library/nginx:stable-alpine-slim
     entrypoint:

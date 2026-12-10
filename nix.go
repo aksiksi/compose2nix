@@ -174,24 +174,26 @@ func NewNixContainerSystemdConfig() *NixContainerSystemdConfig {
 
 // https://search.nixos.org/options?channel=unstable&from=0&size=50&sort=relevance&type=packages&query=oci-container
 type NixContainer struct {
-	Runtime       ContainerRuntime
-	Name          string
-	Image         string
-	PullPolicy    string
-	Environment   map[string]string
-	EnvFiles      []string
-	Volumes       map[string]string
-	Ports         []string
-	Labels        map[string]string
-	Networks      []string
-	DependsOn     []string
-	LogDriver     string
-	ExtraOptions  []string
-	SystemdConfig *NixContainerSystemdConfig
-	User          string
-	Command       []string
-	AutoStart     bool
-	SopsSecrets   []string
+	Runtime              ContainerRuntime
+	Name                 string
+	Image                string
+	PullPolicy           string
+	Environment          map[string]string
+	EnvFiles             []string
+	Volumes              map[string]string
+	Ports                []string
+	Labels               map[string]string
+	Networks             []string
+	DependsOn            []string
+	LogDriver            string
+	ExtraOptions         []string
+	SystemdConfig        *NixContainerSystemdConfig
+	User                 string
+	Command              []string
+	AutoStart            bool
+	SopsSecrets          []string
+	PreStart             string
+	CompletionResultFile string
 }
 
 func (c *NixContainer) Unit() string {
@@ -295,6 +297,15 @@ type NixContainerConfig struct {
 func (c *NixContainerConfig) HasSopsSecrets() bool {
 	for _, container := range c.Containers {
 		if len(container.SopsSecrets) > 0 {
+			return true
+		}
+	}
+	return false
+}
+
+func (c *NixContainerConfig) HasCompletionResultFiles() bool {
+	for _, container := range c.Containers {
+		if container.CompletionResultFile != "" {
 			return true
 		}
 	}

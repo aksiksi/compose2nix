@@ -70,6 +70,7 @@ func (s *ServiceConfig) Set(key string, value any) {
 type UnitConfig struct {
 	After             []string
 	Requires          []string
+	Wants             []string
 	PartOf            []string
 	UpheldBy          []string
 	WantedBy          []string
@@ -87,6 +88,8 @@ func (u *UnitConfig) Set(key string, value any) {
 		u.After = append(u.After, value.(string))
 	case "Requires":
 		u.Requires = append(u.Requires, value.(string))
+	case "Wants":
+		u.Wants = append(u.Wants, value.(string))
 	case "PartOf":
 		u.PartOf = append(u.PartOf, value.(string))
 	case "UpheldBy":
@@ -202,6 +205,7 @@ func (c *NixContainerSystemdConfig) ParseSystemdLabels(service *types.ServiceCon
 func (c *NixContainerSystemdConfig) Sort() {
 	slices.Sort(c.Unit.After)
 	slices.Sort(c.Unit.Requires)
+	slices.Sort(c.Unit.Wants)
 	slices.Sort(c.Unit.PartOf)
 	slices.Sort(c.Unit.UpheldBy)
 	slices.Sort(c.Unit.WantedBy)
