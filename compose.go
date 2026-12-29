@@ -7,12 +7,14 @@ import (
 	"log"
 	"os"
 	"path"
+	"path/filepath"
 	"regexp"
 	"slices"
 	"strconv"
 	"strings"
 	"time"
 
+	"github.com/compose-spec/compose-go/v2/consts"
 	"github.com/compose-spec/compose-go/v2/loader"
 	"github.com/compose-spec/compose-go/v2/types"
 )
@@ -135,6 +137,7 @@ type Generator struct {
 	EnableOption            bool
 	SopsConfig              *SopsConfig
 	WarningsAsErrors        bool
+	defaultProjectName      bool
 
 	serviceToContainerName map[string]string
 	rootPath               string
@@ -190,15 +193,31 @@ func (g *Generator) Run(ctx context.Context) (*NixContainerConfig, error) {
 		return nil, err
 	}
 
+	environment := types.NewMapping(env)
 	var opts []func(*loader.Options)
 	if g.Project != nil {
 		opts = append(opts, func(o *loader.Options) {
 			o.SetProjectName(g.Project.Name, true)
 		})
+	} else if g.defaultProjectName {
+		if name := environment[consts.ComposeProjectName]; name != "" {
+			opts = append(opts, func(o *loader.Options) {
+				o.SetProjectName(name, true)
+			})
+		} else {
+			projectDir, err := filepath.Abs(g.rootPath)
+			if err != nil {
+				return nil, fmt.Errorf("failed to resolve project directory: %w", err)
+			}
+			name := loader.NormalizeProjectName(filepath.Base(projectDir))
+			opts = append(opts, func(o *loader.Options) {
+				o.SetProjectName(name, false)
+			})
+		}
 	}
 	composeProject, err := loader.LoadWithContext(ctx, types.ConfigDetails{
 		ConfigFiles: types.ToConfigFiles(g.Inputs),
-		Environment: types.NewMapping(env),
+		Environment: environment,
 		WorkingDir:  rootPath,
 	}, opts...)
 	if err != nil {
