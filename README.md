@@ -73,7 +73,10 @@ Install the `compose2nix` CLI via one of the following methods:
     ];
     ```
 
-Run `compose2nix`. Note that project must either be passed in **or** set in the Compose file's top-level "name".
+Run `compose2nix`. The project name is selected using Docker Compose's precedence:
+the `-project` flag, the `COMPOSE_PROJECT_NAME` environment variable, the Compose
+file's top-level `name`, and finally the normalized name of the project directory.
+The last fallback uses the current working directory unless `-root_path` is set.
 
 ```bash
 compose2nix -project=myproject

@@ -156,6 +156,7 @@ func main() {
 		EnableOption:            *enableOption,
 		SopsConfig:              sopsConf,
 		WarningsAsErrors:        *warningsAsErrors,
+		defaultProjectName:      *project == "",
 	}
 	containerConfig, err := g.Run(ctx)
 	if err != nil {
