@@ -5,6 +5,7 @@ import (
 	"context"
 	"fmt"
 	"log"
+	"net"
 	"os"
 	"path"
 	"regexp"
@@ -76,9 +77,8 @@ func portConfigsToPortStrings(portConfigs []types.ServicePortConfig) []string {
 	for _, c := range portConfigs {
 		var ipAndPorts []string
 		if c.HostIP != "" {
-			ipAndPorts = append(ipAndPorts, c.HostIP)
-		}
-		if c.Published != "" {
+			ipAndPorts = append(ipAndPorts, net.JoinHostPort(c.HostIP, c.Published))
+		} else if c.Published != "" {
 			ipAndPorts = append(ipAndPorts, c.Published)
 		}
 		if c.Target != 0 {
