@@ -296,6 +296,9 @@ func healthCheckCommandToString(cmd []string) (string, error) {
 	if len(cmd) == 0 {
 		return "", fmt.Errorf("empty cmd")
 	}
+	if len(cmd) == 1 && (cmd[0] == "CMD" || cmd[0] == "CMD-SHELL") {
+		return "", fmt.Errorf("%s requires a command", cmd[0])
+	}
 	switch cmd[0] {
 	case "NONE":
 		return "", fmt.Errorf("cmd starts with NONE")
